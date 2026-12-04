@@ -48,6 +48,7 @@ static inline void decode_q_Kx8_6bit_scales(const uint8_t * scales_in, int16x8_t
     constexpr uint32_t kmask1 = 0x3f3f3f3f;
     constexpr uint32_t kmask2 = 0x0f0f0f0f;
     constexpr uint32_t kmask3 = 0x03030303;
+
     const uint32x4_t sm = vreinterpretq_u32_u8(vld1q_u8(scales_in));
     const uint32_t   sm0 = vgetq_lane_u32(sm, 0);
     const uint32_t   sm1 = vgetq_lane_u32(sm, 1);
@@ -767,7 +768,6 @@ void ggml_gemv_mxfp4_4x4_q8_0(int n, float * GGML_RESTRICT s, size_t bs, const v
     ggml_gemv_mxfp4_4x4_q8_0_generic(n, s, bs, vx, vy, nr, nc);
 }
 
-
 #if defined(__aarch64__) && defined(__ARM_NEON) && defined(__ARM_FEATURE_DOTPROD)
 // NEON lane indices must be compile-time constants.
 static inline int16x4_t ggml_lane_dup_lo(int16x8_t v, int sb) {
@@ -830,7 +830,8 @@ void ggml_gemv_q4_K_8x4_q8_K(int n, float * GGML_RESTRICT s, size_t bs, const vo
             float32x4_t sb_min_4567   = vmulq_f32(q4_dmin_1, q8_d);
 
             // interleaved bias_acc: [0]->r0 0123, [1]->r0 4567
-            int32x4_t bias_acc[2] = { vdupq_n_s32(0), vdupq_n_s32(0) };
+            int32x4_t bias_acc_0 = vdupq_n_s32(0);
+            int32x4_t bias_acc_1 = vdupq_n_s32(0);
             int32x4_t acc_lo[col_groups];
             int32x4_t acc_hi[col_groups];
 
@@ -852,39 +853,56 @@ void ggml_gemv_q4_K_8x4_q8_K(int n, float * GGML_RESTRICT s, size_t bs, const vo
                     q4sb_scales[i] = vmovl_s8(vld1_s8(aux_q4sb));
                 }
 
-                int8x16_t q8_qs[64 / 16];
-                for (int i = 0; i < 64 / 16; i++) {
-                    q8_qs[i] = vld1q_s8(q8_ptr[b].qs + sb * 64 + i * 16);
-                }
+                const int8x16_t q8_qs_0 = vld1q_s8(q8_ptr[b].qs + sb * 64 + 0 * 16);
+                const int8x16_t q8_qs_1 = vld1q_s8(q8_ptr[b].qs + sb * 64 + 1 * 16);
+                const int8x16_t q8_qs_2 = vld1q_s8(q8_ptr[b].qs + sb * 64 + 2 * 16);
+                const int8x16_t q8_qs_3 = vld1q_s8(q8_ptr[b].qs + sb * 64 + 3 * 16);
 
                 uint8x16x2_t q4_cols_x2[8];
                 for (int i = 0; i < 8; i++) {
                     q4_cols_x2[i] = vld1q_u8_x2(q4_ptr[b].qs + sb * QK_K + i * 32);
                 }
 
-                for (int c = 0; c < col_groups; c++) {
-                    uint8x16_t q4_cols[8];
-                    for (int i = 0; i < 8; i++) {
-                        q4_cols[i] = q4_cols_x2[i].val[c];
-                    }
+                // Keep column indices constant so vectors remain in registers.
+                { // c == 0
 
-                    acc_lo[c] = vdotq_laneq_s32(acc_lo[c], vreinterpretq_s8_u8(vandq_u8(q4_cols[0], m4b)), q8_qs[0], 0);
-                    acc_lo[c] = vdotq_laneq_s32(acc_lo[c], vreinterpretq_s8_u8(vandq_u8(q4_cols[1], m4b)), q8_qs[0], 1);
-                    acc_lo[c] = vdotq_laneq_s32(acc_lo[c], vreinterpretq_s8_u8(vandq_u8(q4_cols[2], m4b)), q8_qs[0], 2);
-                    acc_lo[c] = vdotq_laneq_s32(acc_lo[c], vreinterpretq_s8_u8(vandq_u8(q4_cols[3], m4b)), q8_qs[0], 3);
-                    acc_lo[c] = vdotq_laneq_s32(acc_lo[c], vreinterpretq_s8_u8(vandq_u8(q4_cols[4], m4b)), q8_qs[1], 0);
-                    acc_lo[c] = vdotq_laneq_s32(acc_lo[c], vreinterpretq_s8_u8(vandq_u8(q4_cols[5], m4b)), q8_qs[1], 1);
-                    acc_lo[c] = vdotq_laneq_s32(acc_lo[c], vreinterpretq_s8_u8(vandq_u8(q4_cols[6], m4b)), q8_qs[1], 2);
-                    acc_lo[c] = vdotq_laneq_s32(acc_lo[c], vreinterpretq_s8_u8(vandq_u8(q4_cols[7], m4b)), q8_qs[1], 3);
+                    acc_lo[0] = vdotq_laneq_s32(acc_lo[0], vreinterpretq_s8_u8(vandq_u8(q4_cols_x2[0].val[0], m4b)), q8_qs_0, 0);
+                    acc_lo[0] = vdotq_laneq_s32(acc_lo[0], vreinterpretq_s8_u8(vandq_u8(q4_cols_x2[1].val[0], m4b)), q8_qs_0, 1);
+                    acc_lo[0] = vdotq_laneq_s32(acc_lo[0], vreinterpretq_s8_u8(vandq_u8(q4_cols_x2[2].val[0], m4b)), q8_qs_0, 2);
+                    acc_lo[0] = vdotq_laneq_s32(acc_lo[0], vreinterpretq_s8_u8(vandq_u8(q4_cols_x2[3].val[0], m4b)), q8_qs_0, 3);
+                    acc_lo[0] = vdotq_laneq_s32(acc_lo[0], vreinterpretq_s8_u8(vandq_u8(q4_cols_x2[4].val[0], m4b)), q8_qs_1, 0);
+                    acc_lo[0] = vdotq_laneq_s32(acc_lo[0], vreinterpretq_s8_u8(vandq_u8(q4_cols_x2[5].val[0], m4b)), q8_qs_1, 1);
+                    acc_lo[0] = vdotq_laneq_s32(acc_lo[0], vreinterpretq_s8_u8(vandq_u8(q4_cols_x2[6].val[0], m4b)), q8_qs_1, 2);
+                    acc_lo[0] = vdotq_laneq_s32(acc_lo[0], vreinterpretq_s8_u8(vandq_u8(q4_cols_x2[7].val[0], m4b)), q8_qs_1, 3);
 
-                    acc_hi[c] = vdotq_laneq_s32(acc_hi[c], vreinterpretq_s8_u8(vshrq_n_u8(q4_cols[0], 4)), q8_qs[2], 0);
-                    acc_hi[c] = vdotq_laneq_s32(acc_hi[c], vreinterpretq_s8_u8(vshrq_n_u8(q4_cols[1], 4)), q8_qs[2], 1);
-                    acc_hi[c] = vdotq_laneq_s32(acc_hi[c], vreinterpretq_s8_u8(vshrq_n_u8(q4_cols[2], 4)), q8_qs[2], 2);
-                    acc_hi[c] = vdotq_laneq_s32(acc_hi[c], vreinterpretq_s8_u8(vshrq_n_u8(q4_cols[3], 4)), q8_qs[2], 3);
-                    acc_hi[c] = vdotq_laneq_s32(acc_hi[c], vreinterpretq_s8_u8(vshrq_n_u8(q4_cols[4], 4)), q8_qs[3], 0);
-                    acc_hi[c] = vdotq_laneq_s32(acc_hi[c], vreinterpretq_s8_u8(vshrq_n_u8(q4_cols[5], 4)), q8_qs[3], 1);
-                    acc_hi[c] = vdotq_laneq_s32(acc_hi[c], vreinterpretq_s8_u8(vshrq_n_u8(q4_cols[6], 4)), q8_qs[3], 2);
-                    acc_hi[c] = vdotq_laneq_s32(acc_hi[c], vreinterpretq_s8_u8(vshrq_n_u8(q4_cols[7], 4)), q8_qs[3], 3);
+                    acc_hi[0] = vdotq_laneq_s32(acc_hi[0], vreinterpretq_s8_u8(vshrq_n_u8(q4_cols_x2[0].val[0], 4)), q8_qs_2, 0);
+                    acc_hi[0] = vdotq_laneq_s32(acc_hi[0], vreinterpretq_s8_u8(vshrq_n_u8(q4_cols_x2[1].val[0], 4)), q8_qs_2, 1);
+                    acc_hi[0] = vdotq_laneq_s32(acc_hi[0], vreinterpretq_s8_u8(vshrq_n_u8(q4_cols_x2[2].val[0], 4)), q8_qs_2, 2);
+                    acc_hi[0] = vdotq_laneq_s32(acc_hi[0], vreinterpretq_s8_u8(vshrq_n_u8(q4_cols_x2[3].val[0], 4)), q8_qs_2, 3);
+                    acc_hi[0] = vdotq_laneq_s32(acc_hi[0], vreinterpretq_s8_u8(vshrq_n_u8(q4_cols_x2[4].val[0], 4)), q8_qs_3, 0);
+                    acc_hi[0] = vdotq_laneq_s32(acc_hi[0], vreinterpretq_s8_u8(vshrq_n_u8(q4_cols_x2[5].val[0], 4)), q8_qs_3, 1);
+                    acc_hi[0] = vdotq_laneq_s32(acc_hi[0], vreinterpretq_s8_u8(vshrq_n_u8(q4_cols_x2[6].val[0], 4)), q8_qs_3, 2);
+                    acc_hi[0] = vdotq_laneq_s32(acc_hi[0], vreinterpretq_s8_u8(vshrq_n_u8(q4_cols_x2[7].val[0], 4)), q8_qs_3, 3);
+                }
+                { // c == 1
+
+                    acc_lo[1] = vdotq_laneq_s32(acc_lo[1], vreinterpretq_s8_u8(vandq_u8(q4_cols_x2[0].val[1], m4b)), q8_qs_0, 0);
+                    acc_lo[1] = vdotq_laneq_s32(acc_lo[1], vreinterpretq_s8_u8(vandq_u8(q4_cols_x2[1].val[1], m4b)), q8_qs_0, 1);
+                    acc_lo[1] = vdotq_laneq_s32(acc_lo[1], vreinterpretq_s8_u8(vandq_u8(q4_cols_x2[2].val[1], m4b)), q8_qs_0, 2);
+                    acc_lo[1] = vdotq_laneq_s32(acc_lo[1], vreinterpretq_s8_u8(vandq_u8(q4_cols_x2[3].val[1], m4b)), q8_qs_0, 3);
+                    acc_lo[1] = vdotq_laneq_s32(acc_lo[1], vreinterpretq_s8_u8(vandq_u8(q4_cols_x2[4].val[1], m4b)), q8_qs_1, 0);
+                    acc_lo[1] = vdotq_laneq_s32(acc_lo[1], vreinterpretq_s8_u8(vandq_u8(q4_cols_x2[5].val[1], m4b)), q8_qs_1, 1);
+                    acc_lo[1] = vdotq_laneq_s32(acc_lo[1], vreinterpretq_s8_u8(vandq_u8(q4_cols_x2[6].val[1], m4b)), q8_qs_1, 2);
+                    acc_lo[1] = vdotq_laneq_s32(acc_lo[1], vreinterpretq_s8_u8(vandq_u8(q4_cols_x2[7].val[1], m4b)), q8_qs_1, 3);
+
+                    acc_hi[1] = vdotq_laneq_s32(acc_hi[1], vreinterpretq_s8_u8(vshrq_n_u8(q4_cols_x2[0].val[1], 4)), q8_qs_2, 0);
+                    acc_hi[1] = vdotq_laneq_s32(acc_hi[1], vreinterpretq_s8_u8(vshrq_n_u8(q4_cols_x2[1].val[1], 4)), q8_qs_2, 1);
+                    acc_hi[1] = vdotq_laneq_s32(acc_hi[1], vreinterpretq_s8_u8(vshrq_n_u8(q4_cols_x2[2].val[1], 4)), q8_qs_2, 2);
+                    acc_hi[1] = vdotq_laneq_s32(acc_hi[1], vreinterpretq_s8_u8(vshrq_n_u8(q4_cols_x2[3].val[1], 4)), q8_qs_2, 3);
+                    acc_hi[1] = vdotq_laneq_s32(acc_hi[1], vreinterpretq_s8_u8(vshrq_n_u8(q4_cols_x2[4].val[1], 4)), q8_qs_3, 0);
+                    acc_hi[1] = vdotq_laneq_s32(acc_hi[1], vreinterpretq_s8_u8(vshrq_n_u8(q4_cols_x2[5].val[1], 4)), q8_qs_3, 1);
+                    acc_hi[1] = vdotq_laneq_s32(acc_hi[1], vreinterpretq_s8_u8(vshrq_n_u8(q4_cols_x2[6].val[1], 4)), q8_qs_3, 2);
+                    acc_hi[1] = vdotq_laneq_s32(acc_hi[1], vreinterpretq_s8_u8(vshrq_n_u8(q4_cols_x2[7].val[1], 4)), q8_qs_3, 3);
                 }
 
                 // Scales
@@ -905,14 +923,14 @@ void ggml_gemv_q4_K_8x4_q8_K(int n, float * GGML_RESTRICT s, size_t bs, const vo
                 const int16x4_t bsums_vec_lo = ggml_lane_dup_lo(bsums_v, sb);
                 const int16x4_t bsums_vec_hi = ggml_lane_dup_hi(bsums_v, sb);
 
-                bias_acc[0] = vmlal_s16(bias_acc[0], bsums_vec_lo, vget_low_s16(q4sb_mins[0]));
-                bias_acc[0] = vmlal_s16(bias_acc[0], bsums_vec_hi, vget_low_s16(q4sb_mins[1]));
-                bias_acc[1] = vmlal_s16(bias_acc[1], bsums_vec_lo, vget_high_s16(q4sb_mins[0]));
-                bias_acc[1] = vmlal_s16(bias_acc[1], bsums_vec_hi, vget_high_s16(q4sb_mins[1]));
+                bias_acc_0 = vmlal_s16(bias_acc_0, bsums_vec_lo, vget_low_s16(q4sb_mins[0]));
+                bias_acc_0 = vmlal_s16(bias_acc_0, bsums_vec_hi, vget_low_s16(q4sb_mins[1]));
+                bias_acc_1 = vmlal_s16(bias_acc_1, bsums_vec_lo, vget_high_s16(q4sb_mins[0]));
+                bias_acc_1 = vmlal_s16(bias_acc_1, bsums_vec_hi, vget_high_s16(q4sb_mins[1]));
             }  // for sb
 
-            acc_f32[0] = vmlsq_f32(acc_f32[0], vcvtq_f32_s32(bias_acc[0]), sb_min_0123);
-            acc_f32[1] = vmlsq_f32(acc_f32[1], vcvtq_f32_s32(bias_acc[1]), sb_min_4567);
+            acc_f32[0] = vmlsq_f32(acc_f32[0], vcvtq_f32_s32(bias_acc_0), sb_min_0123);
+            acc_f32[1] = vmlsq_f32(acc_f32[1], vcvtq_f32_s32(bias_acc_1), sb_min_4567);
         }  // for b
 
         int base = x * ncols_interleaved;
