@@ -4796,18 +4796,36 @@ template <typename BLOC_TYPE, int64_t INTER_SIZE, int64_t NB_COLS, ggml_type PAR
             const int64_t ith0 = current_chunk % nchunk0;
             const int64_t ith1 = current_chunk / nchunk0;
 
-            int64_t src0_start = dr0 * ith0;
-            int64_t src0_end   = MIN(src0_start + dr0, nr0);
+            const auto chunk_boundary = [&](int64_t chunk) {
+                if (chunk == nchunk0) {
+                    return nr0;
+                }
+
+                int64_t start = MIN(dr0 * chunk, nr0);
+                if (start == nr0) {
+                    return nr0;
+                }
+                int64_t end   = MIN(dr0 * (chunk + 1), nr0);
+                start = (start % NB_COLS) ? start + NB_COLS - (start % NB_COLS) : start;
+                end   = (end % NB_COLS) ? end + NB_COLS - (end % NB_COLS) : end;
+                start = MIN(start, nr0);
+                end   = MIN(end, nr0);
+
+                if (start == nr0) {
+                    return nr0;
+                }
+
+                constexpr int64_t dst_line = 64 / sizeof(float);
+                const int64_t aligned = (start + dst_line - 1) / dst_line * dst_line;
+                return aligned < end ? aligned : start;
+            };
+
+            int64_t src0_start = chunk_boundary(ith0);
+            int64_t src0_end   = chunk_boundary(ith0 + 1);
 
             // full-plane range for src1
             int64_t src1_start = ith1 * ne11;
             int64_t src1_end = (ith1 + 1) * ne11;
-
-            // Align boundaries to NB_COLS - round up to ensure all data is included
-            // The chunk size limiting above ensures chunks are large enough to prevent overlaps
-            src0_start = (src0_start % NB_COLS) ? src0_start + NB_COLS - (src0_start % NB_COLS) : src0_start;
-            src0_end   = (src0_end % NB_COLS) ? src0_end + NB_COLS - (src0_end % NB_COLS) : src0_end;
-            src0_end   = MIN(src0_end, ne01);
 
             // Make sure current plane is the last one before exiting
             if (src0_start >= src0_end) {
