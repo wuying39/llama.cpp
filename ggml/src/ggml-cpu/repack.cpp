@@ -217,22 +217,44 @@ void ggml_quantize_mat_q8_K_4x4_generic(const float * GGML_RESTRICT x, void * GG
 
     // scalar
     const int blck_size_interleave = 4;
-    float srcv[4][QK_K];
     float iscale[4];
 
     for (int i = 0; i < nb; i++) {
+        const float * xrow[4] = {
+            x + i * QK_K, x + k + i * QK_K, x + 2*k + i * QK_K, x + 3*k + i * QK_K
+        };
         for (int row_iter = 0; row_iter < 4; row_iter++) {
             float amax = 0.0f; // absolute max
             float max = 0;
 
-            for (int j = 0; j < QK_K; j++) {
-                srcv[row_iter][j] = x[row_iter * k + i * QK_K + j];
-                // Update the maximum value of the corresponding super block
-                if(amax < fabsf(srcv[row_iter][j])) {
-                    amax = fabsf(srcv[row_iter][j]);
-                    max = srcv[row_iter][j];
+            const float * xr = xrow[row_iter];
+#if defined(__ARM_NEON) && defined(__aarch64__)
+            {
+                float32x4_t vmax = vld1q_f32(xr);
+                float32x4_t vmin = vmax;
+                for (int j = 4; j < QK_K; j += 4) {
+                    const float32x4_t v = vld1q_f32(xr + j);
+                    vmax = vmaxq_f32(vmax, v);
+                    vmin = vminq_f32(vmin, v);
+                }
+                amax = fmaxf(vmaxvq_f32(vmax), -vminvq_f32(vmin));
+                // Preserve the first signed absolute maximum used by the scalar path.
+                for (int j = 0; j < QK_K; j++) {
+                    if (fabsf(xr[j]) == amax) {
+                        max = xr[j];
+                        break;
+                    }
                 }
             }
+#else
+            for (int j = 0; j < QK_K; j++) {
+                const float v = xr[j];
+                if(amax < fabsf(v)) {
+                    amax = fabsf(v);
+                    max = v;
+                }
+            }
+#endif
 
             iscale[row_iter] = amax ? -127.f/max : 0;
 
@@ -246,15 +268,34 @@ void ggml_quantize_mat_q8_K_4x4_generic(const float * GGML_RESTRICT x, void * GG
         // Quants values are interleaved in sequence of four bytes from corresponding super blocks
         // Bsums values are interleaved in sequence of four bsums from each super block taken for interleaving
         // i.e first four bsums from the first super block, followed by first four bsums from second super block and so on
-        for (int j = 0; j < QK_K * 4; j++) {
-            int src_offset = (j / (4 * blck_size_interleave)) * blck_size_interleave;
-            int src_id     = (j % (4 * blck_size_interleave)) / blck_size_interleave;
-            src_offset += (j % blck_size_interleave);
-            int index = (((j & 15) >> 2) << 2) + ((j >> 8) << 4) + ((j >> 6) & 3);
-
-            float x0 = srcv[src_id][src_offset] * iscale[src_id];
-            y[i].qs[j] = nearest_int(x0);
-            y[i].bsums[index] += y[i].qs[j];
+        int j = 0;
+        for (int p = 0; p < QK_K / 4; p++) {
+            const int base_src = 4*p;
+            const int base_idx = ((p >> 4) << 4) + ((p >> 2) & 3);
+            for (int r = 0; r < 4; r++) {
+                const int idx = base_idx + 4*r;
+#if defined(__ARM_NEON) && defined(__aarch64__)
+                const float32x4_t xv = vld1q_f32(xrow[r] + base_src);
+                const int32x4_t   qv = vcvtnq_s32_f32(vmulq_n_f32(xv, iscale[r]));
+                const int16x4_t  q16 = vqmovn_s32(qv);
+                const int8x8_t    q8 = vqmovn_s16(vcombine_s16(q16, q16));
+                vst1_lane_s8(&y[i].qs[j + 0], q8, 0);
+                vst1_lane_s8(&y[i].qs[j + 1], q8, 1);
+                vst1_lane_s8(&y[i].qs[j + 2], q8, 2);
+                vst1_lane_s8(&y[i].qs[j + 3], q8, 3);
+                j += 4;
+                y[i].bsums[idx] += (int16_t) vaddvq_s32(qv);
+#else
+                const float isc = iscale[r];
+                const float * xr = xrow[r];
+                for (int c = 0; c < blck_size_interleave; c++) {
+                    const float x0 = xr[base_src + c] * isc;
+                    const int q = nearest_int(x0);
+                    y[i].qs[j++] = q;
+                    y[i].bsums[idx] += q;
+                }
+#endif
+            }
         }
     }
 }
@@ -4708,10 +4749,10 @@ template <typename BLOC_TYPE, int64_t INTER_SIZE, int64_t NB_COLS, ggml_type PAR
         // disable for NUMA
         const bool disable_chunking = ggml_is_numa();
 
-        // 4x chunks per thread
+        // Use one chunk per thread to reduce GEMV scheduling overhead.
         const int64_t nr0 = ggml_nrows(op->src[0]);
 
-        int     nth_scaled  = nth * 4;
+        int     nth_scaled  = nth;
         int64_t chunk_size0 = (nr0 + nth_scaled - 1) / nth_scaled;
         int64_t nchunk0     = (nr0 + chunk_size0 - 1) / chunk_size0;
 
