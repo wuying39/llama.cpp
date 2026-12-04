@@ -96,6 +96,17 @@ inline static void ggml_vec_add_f32 (const int n, float * z, const float * x, co
         _mm256_storeu_ps(z + i, vz);
     }
 #endif
+#if defined(__ARM_NEON) && defined(__aarch64__)
+    for (; i + 15 < n; i += 16) {
+        vst1q_f32(z + i,      vaddq_f32(vld1q_f32(x + i),      vld1q_f32(y + i)));
+        vst1q_f32(z + i + 4,  vaddq_f32(vld1q_f32(x + i + 4),  vld1q_f32(y + i + 4)));
+        vst1q_f32(z + i + 8,  vaddq_f32(vld1q_f32(x + i + 8),  vld1q_f32(y + i + 8)));
+        vst1q_f32(z + i + 12, vaddq_f32(vld1q_f32(x + i + 12), vld1q_f32(y + i + 12)));
+    }
+    for (; i + 3 < n; i += 4) {
+        vst1q_f32(z + i, vaddq_f32(vld1q_f32(x + i), vld1q_f32(y + i)));
+    }
+#endif
     for (; i < n; ++i) {
         z[i] = x[i] + y[i];
     }
@@ -1686,11 +1697,31 @@ inline static void ggml_vec_geglu_quick_bf16(const int n, ggml_bf16_t * y, const
 
 inline static void ggml_vec_sum_f32(const int n, float * s, const float * x) {
 #ifndef GGML_USE_ACCELERATE
+#if defined(__ARM_NEON) && defined(__aarch64__)
+    int i = 0;
+    float32x4_t a0 = vdupq_n_f32(0.0f);
+    float32x4_t a1 = vdupq_n_f32(0.0f);
+    float32x4_t a2 = vdupq_n_f32(0.0f);
+    float32x4_t a3 = vdupq_n_f32(0.0f);
+    for (; i + 15 < n; i += 16) {
+        a0 = vaddq_f32(a0, vld1q_f32(x + i));
+        a1 = vaddq_f32(a1, vld1q_f32(x + i + 4));
+        a2 = vaddq_f32(a2, vld1q_f32(x + i + 8));
+        a3 = vaddq_f32(a3, vld1q_f32(x + i + 12));
+    }
+    float32x4_t av = vaddq_f32(vaddq_f32(a0, a1), vaddq_f32(a2, a3));
+    ggml_float sum = (ggml_float)vaddvq_f32(av);
+    for (; i < n; ++i) {
+        sum += (ggml_float)x[i];
+    }
+    *s = (float)sum;
+#else
     ggml_float sum = 0.0;
     for (int i = 0; i < n; ++i) {
         sum += (ggml_float)x[i];
     }
     *s = (float)sum;
+#endif
 #else
     vDSP_sve(x, 1, s, n);
 #endif
