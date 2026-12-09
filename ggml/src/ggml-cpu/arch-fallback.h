@@ -91,6 +91,12 @@
 #define ggml_gemm_mxfp4_8x8_q8_0_generic ggml_gemm_mxfp4_8x8_q8_0
 #define ggml_gemm_q2_K_8x8_q8_K_generic ggml_gemm_q2_K_8x8_q8_K
 #elif defined(__x86_64__) || defined(__i386__) || defined(_M_IX86) || defined(_M_X64)
+// quants.c
+#define quantize_row_q4_0_generic quantize_row_q4_0
+#define quantize_row_q3_K_generic quantize_row_q3_K
+#define quantize_row_q4_1_generic quantize_row_q4_1
+#define quantize_row_q5_0_generic quantize_row_q5_0
+#define quantize_row_q5_1_generic quantize_row_q5_1
 // repack.cpp
 #define ggml_quantize_mat_q8_0_4x4_generic ggml_quantize_mat_q8_0_4x4
 #define ggml_quantize_mat_q8_K_4x4_generic ggml_quantize_mat_q8_K_4x4
